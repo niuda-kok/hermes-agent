@@ -1,0 +1,4 @@
+name: everos
+description: EverOS Cloud sidecar memory provider for supplemental semantic recall.
+version: 1.0.0
+category: memory

@@ -1,7 +1,7 @@
 ---
 sidebar_position: 4
 title: "Memory Providers"
-description: "External memory provider plugins — Honcho, OpenViking, Mem0, Hindsight, Holographic, RetainDB, ByteRover, Supermemory"
+description: "External memory provider plugins — Honcho, OpenViking, EverOS, Mem0, Hindsight, Holographic, RetainDB, ByteRover, Supermemory"
 ---
 
 # Memory Providers
@@ -22,7 +22,7 @@ Or set manually in `~/.hermes/config.yaml`:
 
 ```yaml
 memory:
-  provider: openviking   # or honcho, mem0, hindsight, holographic, retaindb, byterover, supermemory
+  provider: openviking   # or honcho, everos, mem0, hindsight, holographic, retaindb, byterover, supermemory
 ```
 
 ## How It Works
@@ -308,6 +308,47 @@ echo "OPENVIKING_ENDPOINT=http://localhost:1933" >> ~/.hermes/.env
 
 ---
 
+### EverOS
+
+EverOS Cloud sidecar memory for supplemental semantic recall. It is designed to enhance built-in memory without replacing `MEMORY.md` / `USER.md`; native memory and Wiki remain authoritative.
+
+| | |
+|---|---|
+| **Best for** | Read-first sidecar recall over curated memories |
+| **Requires** | `pip install everos-cloud` + API key |
+| **Data storage** | EverOS Cloud |
+| **Cost** | EverOS pricing |
+
+**Tools:** `everos_search` (semantic search over episodes/profiles/raw messages)
+
+**Setup:**
+```bash
+hermes memory setup    # select "everos"
+# Or manually:
+hermes config set memory.provider everos
+echo "EVEROS_API_KEY=your-key" >> ~/.hermes/.env
+```
+
+**Config:** `$HERMES_HOME/everos.json`
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `user_id` | `hermes_office_llm_trial` | EverOS user namespace |
+| `session_id` | `hermes-everos-auto-sync` | Session namespace used when `auto_sync` is enabled |
+| `auto_recall` | `true` | Queue background search and inject relevant context on the next turn |
+| `auto_sync` | `false` | Write completed turns to EverOS; disabled by default for safety |
+| `method` | `hybrid` | Search method: `keyword`, `vector`, `hybrid`, or `agentic` |
+| `memory_types` | `episodic_memory`, `profile` | EverOS memory types to search |
+| `top_k` | `5` | Number of search results requested |
+| `max_context_chars` | `1200` | Character budget for auto-injected recall |
+
+**Key features:**
+- Read-first default: automatic recall is on, automatic writeback is off.
+- Deduplicates episode/profile/fact snippets before injection.
+- Uses fenced supplemental context so built-in memory and Wiki can remain higher authority.
+
+---
+
 ### Mem0
 
 Server-side LLM fact extraction with semantic search, reranking, and automatic deduplication.
@@ -564,6 +605,7 @@ hermes memory setup
 |----------|---------|------|-------|-------------|----------------|
 | **Honcho** | Cloud | Paid | 5 | `honcho-ai` | Dialectic user modeling + session-scoped context |
 | **OpenViking** | Self-hosted | Free | 5 | `openviking` + server | Filesystem hierarchy + tiered loading |
+| **EverOS** | Cloud | Paid | 1 | `everos-cloud` | Read-first sidecar semantic recall |
 | **Mem0** | Cloud | Paid | 3 | `mem0ai` | Server-side LLM extraction |
 | **Hindsight** | Cloud/Local | Free/Paid | 3 | `hindsight-client` | Knowledge graph + reflect synthesis |
 | **Holographic** | Local | Free | 2 | None | HRR algebra + trust scoring |
