@@ -467,8 +467,9 @@ class TelegramAdapter(BasePlatformAdapter):
         # SendResult(success=True) for sends that never actually transmit.
         # _handle_polling_network_error sets this; _verify_polling_after_reconnect
         # clears it once getMe() confirms the Bot client is healthy.
-        # While True, send() short-circuits to a failure so callers
-        # (cron live-adapter branch) fall through to standalone delivery.
+        # While True, send() first probes the Bot API; if healthy, it clears
+        # the flag and proceeds. If still unhealthy, callers (cron live-adapter
+        # branch) fall through to standalone delivery.
         self._send_path_degraded: bool = False
         # DM Topics: map of topic_name -> message_thread_id (populated at startup)
         self._dm_topics: Dict[str, int] = {}
@@ -2047,7 +2048,15 @@ class TelegramAdapter(BasePlatformAdapter):
                     ", ".join(fallback_ips),
                 )
 
-            proxy_targets = ["api.telegram.org", *fallback_ips]
+            # When a custom base_url is set, the actual target is NOT api.telegram.org
+            # but the custom host (e.g. tgapi.indevs.in). Include it in proxy_targets
+            # so NO_PROXY can correctly bypass the proxy for that host.
+            proxy_targets: list[str] = ["api.telegram.org", *fallback_ips]
+            if custom_base_url:
+                from urllib.parse import urlparse
+                parsed = urlparse(custom_base_url)
+                if parsed.hostname:
+                    proxy_targets.insert(0, parsed.hostname)
             proxy_url = resolve_proxy_url("TELEGRAM_PROXY", target_hosts=proxy_targets)
             if fallback_ips and not proxy_url and not disable_fallback:
                 logger.info(
@@ -2059,11 +2068,17 @@ class TelegramAdapter(BasePlatformAdapter):
                 # polling reconnect + bot API bootstrap/delete_webhook calls.
                 request = HTTPXRequest(
                     **request_kwargs,
-                    httpx_kwargs={"transport": TelegramFallbackTransport(fallback_ips)},
+                    httpx_kwargs={
+                        "transport": TelegramFallbackTransport(fallback_ips, proxy_url=proxy_url),
+                        "trust_env": False,
+                    },
                 )
                 get_updates_request = HTTPXRequest(
                     **request_kwargs,
-                    httpx_kwargs={"transport": TelegramFallbackTransport(fallback_ips)},
+                    httpx_kwargs={
+                        "transport": TelegramFallbackTransport(fallback_ips, proxy_url=proxy_url),
+                        "trust_env": False,
+                    },
                 )
             elif proxy_url:
                 logger.info("[%s] Proxy detected; passing explicitly to HTTPXRequest: %s", self.name, proxy_url)
@@ -2072,8 +2087,8 @@ class TelegramAdapter(BasePlatformAdapter):
             else:
                 if disable_fallback:
                     logger.info("[%s] Telegram fallback-IP transport disabled via env", self.name)
-                request = HTTPXRequest(**request_kwargs)
-                get_updates_request = HTTPXRequest(**request_kwargs)
+                request = HTTPXRequest(**request_kwargs, httpx_kwargs={"trust_env": False})
+                get_updates_request = HTTPXRequest(**request_kwargs, httpx_kwargs={"trust_env": False})
 
             builder = builder.request(request).get_updates_request(get_updates_request)
             self._app = builder.build()
@@ -2318,6 +2333,29 @@ class TelegramAdapter(BasePlatformAdapter):
         else:  # "first" (default)
             return chunk_index == 0
 
+    async def _recover_send_path_if_possible(self) -> bool:
+        """Clear send-path degraded state when a quick Bot API probe succeeds."""
+        if not getattr(self, "_send_path_degraded", False):
+            return True
+
+        bot = None
+        if self._app and getattr(self._app, "bot", None):
+            bot = self._app.bot
+        elif self._bot:
+            bot = self._bot
+        if not bot:
+            return False
+
+        try:
+            await asyncio.wait_for(bot.get_me(), timeout=10)
+        except Exception as probe_err:
+            logger.debug("[%s] Send-path recovery probe failed: %s", self.name, probe_err)
+            return False
+
+        self._send_path_degraded = False
+        logger.info("[%s] Telegram send path recovered after successful Bot API probe", self.name)
+        return True
+
     async def send(
         self,
         chat_id: str,
@@ -2331,7 +2369,8 @@ class TelegramAdapter(BasePlatformAdapter):
 
         # getattr() — tests build adapters via object.__new__() (no __init__).
         if getattr(self, "_send_path_degraded", False):
-            return SendResult(success=False, error="send_path_degraded", retryable=True)
+            if not await self._recover_send_path_if_possible():
+                return SendResult(success=False, error="send_path_degraded", retryable=True)
 
         # Skip whitespace-only text to prevent Telegram 400 empty-text errors.
         if not content or not content.strip():

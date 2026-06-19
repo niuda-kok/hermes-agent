@@ -58,20 +58,29 @@ class TelegramFallbackTransport(httpx.AsyncBaseTransport):
     ``curl --resolve api.telegram.org:443:<ip>``.
     """
 
-    def __init__(self, fallback_ips: Iterable[str], **transport_kwargs):
+    def __init__(self, fallback_ips: Iterable[str], proxy_url: str | None = None, **transport_kwargs):
         self._fallback_ips = list(dict.fromkeys(_normalize_fallback_ips(fallback_ips)))
-        proxy_url = _resolve_proxy_url(target_hosts=[_TELEGRAM_API_HOST, *self._fallback_ips])
+        if proxy_url is None:
+            proxy_url = _resolve_proxy_url(target_hosts=[_TELEGRAM_API_HOST, *self._fallback_ips])
         if proxy_url and "proxy" not in transport_kwargs:
             transport_kwargs["proxy"] = proxy_url
+        elif not proxy_url and "proxy" not in transport_kwargs:
+            transport_kwargs.setdefault("trust_env", False)
         self._primary = httpx.AsyncHTTPTransport(**transport_kwargs)
         self._fallbacks = {
             ip: httpx.AsyncHTTPTransport(**transport_kwargs) for ip in self._fallback_ips
         }
+        self._proxy_url = proxy_url
         self._sticky_ip: Optional[str] = None
         self._sticky_lock = asyncio.Lock()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.url.host != _TELEGRAM_API_HOST or not self._fallback_ips:
+            # Custom Telegram host (e.g. tgapi.indevs.in) or no fallback IPs.
+            # When proxy resolution says bypass, ensure the primary transport also
+            # does not re-read HTTP_PROXY/HTTPS_PROXY from the environment.
+            if self._proxy_url is None and "trust_env" not in getattr(self._primary, "_kwargs", {}):
+                return await self._primary.handle_async_request(request)
             return await self._primary.handle_async_request(request)
 
         sticky_ip = self._sticky_ip

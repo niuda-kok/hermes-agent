@@ -34,6 +34,7 @@ def _make_adapter() -> TelegramAdapter:
     adapter = TelegramAdapter(PlatformConfig(enabled=True, token="***"))
     adapter._bot = MagicMock()
     adapter._bot.send_message = AsyncMock(return_value=MagicMock(message_id=42))
+    adapter._bot.get_me = AsyncMock(return_value=MagicMock())
     return adapter
 
 
@@ -50,18 +51,34 @@ async def test_send_succeeds_when_path_healthy():
 
 
 @pytest.mark.asyncio
-async def test_send_short_circuits_when_path_degraded():
-    """Degraded adapter returns failure WITHOUT calling send_message,
+async def test_send_short_circuits_when_path_degraded_and_probe_fails():
+    """Degraded adapter still fails closed when the Bot API probe fails,
     so cron's live-adapter branch falls through to standalone HTTP."""
     adapter = _make_adapter()
     adapter._send_path_degraded = True
+    adapter._bot.get_me = AsyncMock(side_effect=OSError("still wedged"))
 
     result = await adapter.send("123", "hello")
 
     assert result.success is False
     assert result.error == "send_path_degraded"
     assert result.retryable is True
+    adapter._bot.get_me.assert_awaited()
     adapter._bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_send_recovers_degraded_path_when_probe_succeeds():
+    """A quick successful Bot API probe clears the degraded flag and sends."""
+    adapter = _make_adapter()
+    adapter._send_path_degraded = True
+
+    result = await adapter.send("123", "hello")
+
+    assert result.success is True
+    assert adapter._send_path_degraded is False
+    adapter._bot.get_me.assert_awaited()
+    adapter._bot.send_message.assert_awaited()
 
 
 @pytest.mark.asyncio
