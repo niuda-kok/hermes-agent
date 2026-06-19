@@ -644,11 +644,31 @@ class HermesACPAgent(acp.Agent):
         target_provider = current_provider
         new_model = raw_model.strip()
 
+        # Detect whether the user explicitly provided a ``provider:model``
+        # prefix.  When they did, skip auto-detection — the explicit prefix is
+        # authoritative, and auto-detection can incorrectly override it (e.g.
+        # ``custom:gpt-5.5`` would match the "openai-api" static catalog and
+        # override the user's explicit ``custom`` provider selection).
+        _has_explicit_provider = False
+        stripped = raw_model.strip()
+        colon = stripped.find(":")
+        if colon > 0:
+            provider_part = stripped[:colon].strip().lower()
+            model_part = stripped[colon + 1:].strip()
+            if provider_part and model_part:
+                try:
+                    from hermes_cli.models import _KNOWN_PROVIDER_NAMES
+
+                    if provider_part in _KNOWN_PROVIDER_NAMES:
+                        _has_explicit_provider = True
+                except Exception:
+                    pass
+
         try:
             from hermes_cli.models import detect_provider_for_model, parse_model_input
 
             target_provider, new_model = parse_model_input(new_model, current_provider)
-            if target_provider == current_provider:
+            if target_provider == current_provider and not _has_explicit_provider and current_provider != "custom":
                 detected = detect_provider_for_model(new_model, current_provider)
                 if detected:
                     target_provider, new_model = detected
@@ -1773,6 +1793,10 @@ class HermesACPAgent(acp.Agent):
             model=new_model,
             requested_provider=target_provider,
         )
+        # Tag the agent so delegate_task / _build_child_agent
+        # inherit the ACTIVE session model rather than the default
+        # config model that parent_agent.model may still carry.
+        state.agent._acp_session_model = new_model
         self.session_manager.save_session(state.session_id)
         provider_label = getattr(state.agent, "provider", None) or target_provider or current_provider
         logger.info("Session %s: model switched to %s", state.session_id, new_model)
@@ -2009,6 +2033,10 @@ class HermesACPAgent(acp.Agent):
                 base_url=current_base_url,
                 api_mode=current_api_mode,
             )
+            # Tag the agent so delegate_task / _build_child_agent
+            # inherit the ACTIVE session model rather than the default
+            # config model that parent_agent.model may still carry.
+            state.agent._acp_session_model = resolved_model
             self.session_manager.save_session(session_id)
             logger.info(
                 "Session %s: model switched to %s via provider %s",

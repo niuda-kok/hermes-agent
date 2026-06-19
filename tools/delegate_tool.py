@@ -1122,7 +1122,10 @@ def _build_child_agent(
         child_thinking_cb = _child_thinking
 
     # Resolve effective credentials: config override > parent inherit
-    effective_model = model or parent_agent.model
+    acp_session_model = getattr(parent_agent, "_acp_session_model", None)
+    if not isinstance(acp_session_model, str) or not acp_session_model.strip():
+        acp_session_model = None
+    effective_model = model or acp_session_model or parent_agent.model
     effective_provider = override_provider or getattr(parent_agent, "provider", None)
     effective_base_url = override_base_url or parent_agent.base_url
     effective_api_key = override_api_key or parent_api_key
