@@ -124,7 +124,14 @@ def _get_proxy_from_env() -> Optional[str]:
 
 
 def _get_proxy_for_base_url(base_url: Optional[str]) -> Optional[str]:
-    """Return an env-configured proxy unless NO_PROXY excludes this base URL."""
+    """Return an env-configured proxy unless NO_PROXY excludes this base URL.
+
+    Uses Hermes' own ``should_bypass_proxy`` (via ``ipaddress.ip_network``)
+    so that CIDR notation in ``NO_PROXY`` (e.g. ``100.64.0.0/10`` for
+    Tailscale) is handled correctly — unlike Python 3.12's stdlib
+    ``urllib.request.proxy_bypass_environment`` which only matches
+    exact IP literals.
+    """
     proxy = _get_proxy_from_env()
     if not proxy or not base_url:
         return proxy
@@ -134,10 +141,17 @@ def _get_proxy_for_base_url(base_url: Optional[str]) -> Optional[str]:
         return proxy
 
     try:
-        if urllib.request.proxy_bypass_environment(host):
+        # Hermes' own NO_PROXY matcher (supports CIDR, wildcards, ports).
+        from gateway.platforms.base import should_bypass_proxy
+        if should_bypass_proxy(host):
             return None
     except Exception:
-        pass
+        # Graceful fallback to stdlib (better than ignoring NO_PROXY entirely).
+        try:
+            if urllib.request.proxy_bypass_environment(host):
+                return None
+        except Exception:
+            pass
 
     return proxy
 
